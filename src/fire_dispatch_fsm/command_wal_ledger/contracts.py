@@ -215,6 +215,28 @@ class TurnoutCommitRecord:
 
 
 @dataclass(frozen=True)
+class CircuitStateRecord:
+    """Durable per-session authority circuit-breaker counter and latch state."""
+
+    incident_id: str
+    stream_id: str
+    trip_count: int
+    circuit_open: bool
+    reset_by: str = ""
+    updated_at: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "incident_id": self.incident_id,
+            "stream_id": self.stream_id,
+            "trip_count": self.trip_count,
+            "circuit_open": self.circuit_open,
+            "reset_by": self.reset_by,
+            "updated_at": self.updated_at,
+        }
+
+
+@dataclass(frozen=True)
 class QuarantineAuditRecord:
     """Quarantined frame audit entry written to SQLite WAL."""
 

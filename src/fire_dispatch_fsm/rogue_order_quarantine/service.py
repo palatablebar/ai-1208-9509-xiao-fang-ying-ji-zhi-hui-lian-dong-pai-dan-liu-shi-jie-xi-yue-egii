@@ -96,7 +96,12 @@ class RogueOrderQuarantine:
         *,
         byte_offset: int,
     ) -> QuarantineOutcome:
-        """Isolate an escalated, plan-mismatched, or fleet-short dispatch frame."""
+        """Isolate an escalated, plan-mismatched, or fleet-short dispatch frame.
+
+        The audit record keeps every hit code/detail of a multi-violation frame
+        together with the original alarm-level text, so a serious cross-district
+        hazmat violation can never be lost behind the first (lower-risk) cause.
+        """
         verdict = decision.verdict
         if verdict in {
             GuardVerdictCode.STALE_PLAN_EPOCH,
@@ -120,6 +125,28 @@ class RogueOrderQuarantine:
                 else ResyncDirective.CONTINUE_NEXT_FRAME
             )
 
+        # A frame that latches the circuit must always halt until re-auth, even when
+        # its primary (first) cause belongs to another category lane.
+        if decision.circuit_open:
+            resync = ResyncDirective.HALT_UNTIL_REAUTH
+
+        hit_dicts = [hit.to_dict() for hit in decision.hits]
+        hit_codes = [hit.code.value for hit in decision.hits]
+        if not hit_codes:
+            hit_codes = [verdict.value]
+            hit_dicts = [
+                {
+                    "code": verdict.value,
+                    "detail": decision.detail,
+                    "metadata": dict(decision.metadata),
+                }
+            ]
+        raw_level = (
+            decision.metadata.get("raw_alarm_level")
+            or frame.attributes.get("level")
+            or str(frame.alarm_level)
+        )
+
         return self._persist_outcome(
             incident_id=session.incident_id,
             stream_id=session.stream_id,
@@ -139,6 +166,17 @@ class RogueOrderQuarantine:
                 "target_district": decision.target_district,
                 "circuit_open": decision.circuit_open,
                 "circuit_tripped": decision.circuit_tripped,
+                "hit_count": len(decision.hits) or 1,
+                "hit_codes": hit_codes,
+                "all_hit_codes": hit_codes,
+                "all_reason_codes": hit_codes,
+                "violations": hit_codes,
+                "hits": hit_dicts,
+                "all_hits": hit_dicts,
+                "raw_alarm_level": str(raw_level),
+                "original_level": str(raw_level),
+                "alarm_level_raw": str(raw_level),
+                "alarm_level": frame.alarm_level,
                 **decision.metadata,
             },
         )

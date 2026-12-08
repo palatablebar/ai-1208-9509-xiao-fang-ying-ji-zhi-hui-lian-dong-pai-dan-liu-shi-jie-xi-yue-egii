@@ -1,6 +1,7 @@
 """Public API for the SQLite WAL command ledger subpackage."""
 
 from .contracts import (
+    CircuitStateRecord,
     EmergencyPlanSpec,
     FleetShortageError,
     FleetSlotRecord,
@@ -16,6 +17,7 @@ from .contracts import (
 from .service import CommandWalLedger
 
 __all__ = [
+    "CircuitStateRecord",
     "CommandWalLedger",
     "EmergencyPlanSpec",
     "FleetShortageError",

@@ -4,6 +4,7 @@ from .contracts import (
     AuthorityDecision,
     AuthorityGuardConfig,
     CommanderTier,
+    GuardHit,
     GuardVerdictCode,
 )
 from .service import AuthorityTierGuard
@@ -13,5 +14,6 @@ __all__ = [
     "AuthorityGuardConfig",
     "AuthorityTierGuard",
     "CommanderTier",
+    "GuardHit",
     "GuardVerdictCode",
 ]

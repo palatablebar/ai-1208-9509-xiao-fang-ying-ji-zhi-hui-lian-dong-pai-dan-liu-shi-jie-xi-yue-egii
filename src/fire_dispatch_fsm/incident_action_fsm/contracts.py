@@ -2,9 +2,34 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
+
+
+_ALARM_GRADE_DIGITS_RE = re.compile(r"^[0-9]+$")
+
+
+def parse_alarm_grade_raw(raw: Any) -> tuple[int | None, str]:
+    """Parse a raw alarm-grade value while preserving the original textual form.
+
+    Returns ``(grade, original_text)`` where ``grade`` is the decimal integer when
+    the stripped text is canonical ASCII digits, otherwise ``None``. Range
+    validation (legal grades are ``1..5``) is performed by the authority guard so
+    that illegal grades are rejected with their original value instead of being
+    silently coerced to the lowest grade.
+    """
+    text = raw if isinstance(raw, str) else str(raw)
+    stripped = text.strip()
+    if _ALARM_GRADE_DIGITS_RE.match(stripped):
+        return int(stripped), text
+    return None, text
+
+
+def is_legal_alarm_grade(grade: int | None) -> bool:
+    """Legal fire alarm grades are the spec-defined integer range 1..5."""
+    return grade is not None and 1 <= grade <= 5
 
 
 class OperationalPhase(str, Enum):
@@ -87,12 +112,14 @@ class ParsedActionFrame:
     char_start: int
     char_end: int
     nesting_depth: int
+    alarm_level_raw: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "tag_name": self.tag_name,
             "target_phase": self.target_phase.value,
             "alarm_level": self.alarm_level,
+            "alarm_level_raw": self.alarm_level_raw,
             "commander_tier": self.commander_tier,
             "plan_version": self.plan_version,
             "idempotency_key": self.idempotency_key,

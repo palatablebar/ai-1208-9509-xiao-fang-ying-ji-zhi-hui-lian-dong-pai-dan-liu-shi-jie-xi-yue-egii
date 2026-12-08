@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .contracts import (
+    CircuitStateRecord,
     EmergencyPlanSpec,
     FleetShortageError,
     FleetSlotRecord,
@@ -131,6 +132,16 @@ class CommandWalLedger:
                 metadata_json TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS authority_circuit_state (
+                incident_id TEXT NOT NULL,
+                stream_id TEXT NOT NULL,
+                trip_count INTEGER NOT NULL DEFAULT 0,
+                circuit_open INTEGER NOT NULL DEFAULT 0,
+                reset_by TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (incident_id, stream_id)
+            );
             """
         )
 
@@ -243,6 +254,16 @@ class CommandWalLedger:
             fsm_phase=row["fsm_phase"],
             status=SessionLifecycle(row["status"]),
             row_version=int(row["row_version"]),
+            updated_at=row["updated_at"],
+        )
+
+    def _row_to_circuit_state(self, row: sqlite3.Row) -> CircuitStateRecord:
+        return CircuitStateRecord(
+            incident_id=row["incident_id"],
+            stream_id=row["stream_id"],
+            trip_count=int(row["trip_count"]),
+            circuit_open=bool(int(row["circuit_open"])),
+            reset_by=row["reset_by"] or "",
             updated_at=row["updated_at"],
         )
 
@@ -391,6 +412,121 @@ class CommandWalLedger:
                 (incident_id, stream_id),
             ).fetchone()
             return self._row_to_session(row) if row is not None else None
+
+    def list_circuit_states(self) -> list[CircuitStateRecord]:
+        """Load every persisted session circuit counter/latch (used to restore after restart)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM authority_circuit_state ORDER BY updated_at ASC"
+            ).fetchall()
+            return [self._row_to_circuit_state(row) for row in rows]
+
+    def get_circuit_state(self, incident_id: str, stream_id: str) -> CircuitStateRecord | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM authority_circuit_state WHERE incident_id = ? AND stream_id = ?",
+                (incident_id, stream_id),
+            ).fetchone()
+            return self._row_to_circuit_state(row) if row is not None else None
+
+    def upsert_circuit_state(
+        self,
+        incident_id: str,
+        stream_id: str,
+        trip_count: int,
+        circuit_open: bool,
+        *,
+        reset_by: str = "",
+    ) -> CircuitStateRecord:
+        """Persist the cumulative trip count and latch; mirror the open latch onto the session."""
+        now = _utc_now()
+        open_flag = 1 if circuit_open else 0
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._conn.execute(
+                    """
+                    INSERT INTO authority_circuit_state (
+                        incident_id, stream_id, trip_count, circuit_open, reset_by, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(incident_id, stream_id) DO UPDATE SET
+                        trip_count = excluded.trip_count,
+                        circuit_open = excluded.circuit_open,
+                        reset_by = CASE WHEN excluded.reset_by <> ''
+                                        THEN excluded.reset_by
+                                        ELSE authority_circuit_state.reset_by END,
+                        updated_at = excluded.updated_at
+                    """,
+                    (incident_id, stream_id, int(trip_count), open_flag, reset_by, now),
+                )
+                if circuit_open:
+                    self._conn.execute(
+                        """
+                        UPDATE incident_sessions
+                        SET status = ?, row_version = row_version + 1, updated_at = ?
+                        WHERE incident_id = ? AND stream_id = ? AND status <> ?
+                        """,
+                        (
+                            SessionLifecycle.CIRCUIT_OPEN.value,
+                            now,
+                            incident_id,
+                            stream_id,
+                            SessionLifecycle.CIRCUIT_OPEN.value,
+                        ),
+                    )
+                self._conn.execute("COMMIT")
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+        state = self.get_circuit_state(incident_id, stream_id)
+        assert state is not None
+        return state
+
+    def reset_circuit_state(
+        self,
+        incident_id: str,
+        stream_id: str,
+        authorizing_tier: str,
+    ) -> CircuitStateRecord:
+        """Durably clear the trip counter and open latch after detachment-level confirmation."""
+        now = _utc_now()
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._conn.execute(
+                    """
+                    INSERT INTO authority_circuit_state (
+                        incident_id, stream_id, trip_count, circuit_open, reset_by, updated_at
+                    ) VALUES (?, ?, 0, 0, ?, ?)
+                    ON CONFLICT(incident_id, stream_id) DO UPDATE SET
+                        trip_count = 0,
+                        circuit_open = 0,
+                        reset_by = excluded.reset_by,
+                        updated_at = excluded.updated_at
+                    """,
+                    (incident_id, stream_id, authorizing_tier, now),
+                )
+                self._conn.execute(
+                    """
+                    UPDATE incident_sessions
+                    SET status = ?, row_version = row_version + 1, updated_at = ?
+                    WHERE incident_id = ? AND stream_id = ? AND status = ?
+                    """,
+                    (
+                        SessionLifecycle.ACTIVE.value,
+                        now,
+                        incident_id,
+                        stream_id,
+                        SessionLifecycle.CIRCUIT_OPEN.value,
+                    ),
+                )
+                self._conn.execute("COMMIT")
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+        state = self.get_circuit_state(incident_id, stream_id)
+        assert state is not None
+        return state
 
     def rebind_session_to_active_plan(
         self,

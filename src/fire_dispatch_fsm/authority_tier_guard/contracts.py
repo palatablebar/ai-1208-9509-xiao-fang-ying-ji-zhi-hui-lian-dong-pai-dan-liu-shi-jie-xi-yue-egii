@@ -30,6 +30,7 @@ class GuardVerdictCode(str, Enum):
 
     APPROVED = "approved"
     UNKNOWN_COMMANDER_TIER = "unknown_commander_tier"
+    INVALID_ALARM_LEVEL = "invalid_alarm_level"
     AUTHORITY_LEVEL_EXCEEDED = "authority_level_exceeded"
     ESCALATION_HAZMAT_DENIED = "escalation_hazmat_denied"
     ESCALATION_CROSS_DISTRICT_DENIED = "escalation_cross_district_denied"
@@ -63,6 +64,28 @@ class AuthorityGuardConfig:
 
 
 @dataclass(frozen=True)
+class GuardHit:
+    """A single validated violation found on one action frame.
+
+    A frame may carry several independent over-authority items; every hit is
+    retained on the decision and copied into the rejection record so that a
+    serious cross-district hazmat violation can never be masked by an earlier,
+    lower-severity first cause.
+    """
+
+    code: GuardVerdictCode
+    detail: str
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "code": self.code.value,
+            "detail": self.detail,
+            "metadata": dict(self.metadata),
+        }
+
+
+@dataclass(frozen=True)
 class AuthorityDecision:
     """Result of validating an action frame against tier rules, plan epoch, and fleet slots."""
 
@@ -79,6 +102,17 @@ class AuthorityDecision:
     circuit_tripped: bool = False
     circuit_open: bool = False
     metadata: dict[str, Any] = field(default_factory=dict)
+    hits: tuple[GuardHit, ...] = field(default_factory=tuple)
+
+    @property
+    def hit_codes(self) -> tuple[str, ...]:
+        """All violation codes on the frame, in validation order (first == ``verdict``)."""
+        return tuple(hit.code.value for hit in self.hits)
+
+    @property
+    def violations(self) -> tuple[GuardHit, ...]:
+        """Alias for the full collected hit list."""
+        return self.hits
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -97,4 +131,6 @@ class AuthorityDecision:
             "circuit_tripped": self.circuit_tripped,
             "circuit_open": self.circuit_open,
             "metadata": dict(self.metadata),
+            "hit_codes": list(self.hit_codes),
+            "hits": [hit.to_dict() for hit in self.hits],
         }

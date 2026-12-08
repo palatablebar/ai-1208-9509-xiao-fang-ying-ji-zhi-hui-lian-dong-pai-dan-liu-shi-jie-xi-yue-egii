@@ -215,8 +215,18 @@ class FireDispatchRequestHandler(BaseHTTPRequestHandler):
                 stream_id = str(body.get("stream_id", "primary")).strip()
                 auth_tier = str(body.get("authorizing_tier", "")).strip()
                 cleared = coord.reset_authority_circuit(incident_id, stream_id, auth_tier)
+                snapshot = coord.guard.get_circuit_snapshot(incident_id, stream_id)
                 status = HTTPStatus.OK if cleared else HTTPStatus.FORBIDDEN
-                self._send_json(status, {"ok": cleared, "circuit_cleared": cleared})
+                self._send_json(
+                    status,
+                    {
+                        "ok": cleared,
+                        "circuit_cleared": cleared,
+                        "trip_count": snapshot["trip_count"],
+                        "circuit_open": snapshot["circuit_open"],
+                        "authorizing_tier": auth_tier,
+                    },
+                )
                 return
 
             if route == "/api/v1/plans/upgrade":

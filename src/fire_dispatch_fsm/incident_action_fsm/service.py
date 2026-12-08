@@ -23,6 +23,7 @@ from .contracts import (
     ParsedActionFrame,
     ParsedFrameFault,
     ParsedInfoSegment,
+    parse_alarm_grade_raw,
 )
 
 ALLOWED_PHASE_TRANSITIONS: dict[OperationalPhase, frozenset[OperationalPhase]] = {
@@ -521,11 +522,15 @@ class IncidentActionFsm:
             return
 
         self._frame_seq += 1
-        level_raw = slot.attributes.get("level", str(parsed.get("alarm_level", 1)))
-        try:
-            alarm_level = int(level_raw)
-        except ValueError:
-            alarm_level = 1
+        level_raw = slot.attributes.get("level")
+        if level_raw is None:
+            payload_level = parsed.get("alarm_level", 1)
+            level_raw = payload_level if isinstance(payload_level, str) else str(payload_level)
+        # Preserve the original level text for rejection records; a non-numeric or
+        # out-of-range value is carried verbatim and rejected by the authority guard
+        # instead of being silently coerced to the lowest grade (1).
+        grade_parsed, level_raw_text = parse_alarm_grade_raw(level_raw)
+        alarm_level = grade_parsed if grade_parsed is not None else 0
 
         commander_tier = slot.attributes.get("commander", str(parsed.get("commander", "SHIFT_DISPATCHER"))).upper()
         plan_version = slot.attributes.get("plan", str(parsed.get("plan_version", "")))
@@ -540,6 +545,7 @@ class IncidentActionFsm:
                     tag_name=slot.tag_name,
                     target_phase=target_phase,
                     alarm_level=alarm_level,
+                    alarm_level_raw=level_raw_text,
                     commander_tier=commander_tier,
                     plan_version=plan_version,
                     idempotency_key=idem_key,

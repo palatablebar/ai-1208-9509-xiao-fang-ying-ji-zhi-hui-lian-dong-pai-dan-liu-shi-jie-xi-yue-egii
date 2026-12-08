@@ -23,7 +23,7 @@
 全部业务能力拆分为八个物理独立的子包，仅通过各自的 `contracts.py`、`service.py` 与 `__init__.py` 公开接口协作，依赖图严格构成有向无环图（DAG）：
 
 - **持久底座层**：
-  - `command_wal_ledger`：无任何横向子包依赖。以 SQLite WAL 模式维护应急预案版本表（`emergency_plans`）、警情流会话水位表（`incident_sessions`）、辖区车辆库存表（`fleet_allocations`）、已提交出动幂等表（`committed_turnouts`）与隔离审计表（`quarantine_records`）。
+  - `command_wal_ledger`：无任何横向子包依赖。以 SQLite WAL 模式维护应急预案版本表（`emergency_plans`）、警情流会话水位表（`incident_sessions`）、辖区车辆库存表（`fleet_allocations`）、已提交出动幂等表（`committed_turnouts`）、隔离审计表（`quarantine_records`）与会话越级熔断计数/锁表（`authority_circuit_state`，跨进程重启恢复）。
   - `utf8_incident_stitch`：无任何横向子包依赖。实现单字节状态机解码，剥离跨块 UTF-8 BOM，针对非 UTF-8 传统接警终端字节提供确定性 GB18030 恢复或替换字符，并提供 NFKC 归一与原始字簇偏移映射表。
 - **接入与解析层**：
   - `alarm_stream_router`（依赖 `command_wal_ledger`）：按 `(incident_id, stream_id)` 隔离多路警情会话，使用游标索引 `bytearray` 配合阈值压缩避免重复切片拷贝，执行单会话与全局缓冲内存配额控制。
@@ -42,3 +42,4 @@
 1. **会话预案绑定**：新警情流接入 `alarm_stream_router` 时从 `command_wal_ledger` 读取当前活跃预案版本及其单调递增的 `epoch`，并写入会话持久化记录与行版本号 `row_version`。
 2. **预案升版与警情降级隔离**：当指挥中心通过 `upgrade_emergency_plan` 升级预案版本或通过 `downgrade_incident_alarm` 下调警情等级时，账本在事务内推进 `epoch` 或将受影响会话标记为 `stale_rebind_required`。下游流处理器在下次接入或显式重绑时，立刻中止并隔离所有未闭合的在途动作帧，拒绝旧版本半帧继续提交。
 3. **乐观锁与幂等原子提交**：`turnout_emit_policy` 仅在收到完整闭合动作帧并通过全部权限及库存校验后，携带 `expected_row_version` 与 `idempotency_key` 调用 `commit_turnout_atomic`。账本在同一 `BEGIN IMMEDIATE` 事务内校验版本、扣减（或撤离释放）辖区车力、记录出动单并推进字节/字符水位；重放相同幂等键返回去重记录，相同键但负载篡改则拒绝并隔离。
+4. **熔断计数只增于越级且跨重启有效**：`AuthorityTierGuard.evaluate_action` 以“收集全部命中项”替代首因返回，一帧内所有权限/等级/特种车/跨区/车力违规进入 `AuthorityDecision.hits` 并原样写入隔离审计；每帧只要含五类越级命中之一即把 `(incident_id, stream_id)` 累计计数加一（与该帧命中数无关），核准提交不清零。计数与熔断位同步写 `authority_circuit_state`，守卫构造时全量恢复；仅 `DETACHMENT_DUTY+` 的 `reset_circuit` 持久化清零并在原会话复归。非法警情等级（非 `1..5` 十进制整数）在 FSM 保留原文、由守卫以 `invalid_alarm_level` 拒单并记录原始等级，且不计越级。

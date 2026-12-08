@@ -193,6 +193,18 @@ class TurnoutEmitPolicy:
                     "is_cross_district": decision.is_cross_district,
                     "circuit_open": decision.circuit_open,
                     "resync": outcome.resync.value,
+                    "hit_codes": decision.metadata.get(
+                        "hit_codes", [decision.verdict.value]
+                    ),
+                    "all_hits": decision.metadata.get("hits", []),
+                    "raw_alarm_level": decision.metadata.get(
+                        "raw_alarm_level",
+                        frame.attributes.get("level", str(frame.alarm_level)),
+                    ),
+                    "original_level": decision.metadata.get(
+                        "original_level",
+                        frame.attributes.get("level", str(frame.alarm_level)),
+                    ),
                 },
             )
             return (

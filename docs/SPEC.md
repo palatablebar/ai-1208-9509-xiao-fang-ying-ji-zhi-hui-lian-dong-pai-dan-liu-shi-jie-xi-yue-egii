@@ -36,6 +36,15 @@
 
 - 连续越级触发次数达到 `circuit_trip_threshold`（默认 `3`）时，会话进入 `authority_circuit_open` 熔断态，拒绝后续所有动作派单，直至由 `DETACHMENT_DUTY` 或以上职级执行复位。
 
+### 2.1 越级计数、持久化与全命中留痕（强约束）
+
+- 计数键为 `(incident_id, stream_id)`，**只随真正的越级调拨增长**：`unknown_commander_tier`、`authority_level_exceeded`、`escalation_hazmat_denied`、`escalation_cross_district_denied`、`tier_unit_cap_exceeded` 五类命中每帧至多计一次（一帧含多项越权仍只累加一次）。普通核准/成功提交**不得清零**计数，因此“两次越级夹一次正常派单”无法绕过三次熔断。
+- 计数与熔断锁写入 SQLite WAL 的 `authority_circuit_state` 表，并镜像 `incident_sessions.status='circuit_open'`；进程重启后 `AuthorityTierGuard` 重建时自动恢复，熔断锁不再丢失。
+- `POST /api/v1/sessions/reset-circuit`（`authorizing_tier >= DETACHMENT_DUTY`）在**原会话**上把计数与锁持久化清零并把会话状态恢复为 `active`；低职级复位返回 `403` 且状态不变。复位结果同样跨重启有效。预案升版/重绑、警情降级隔离均不得清除熔断计数。
+- 一帧同时命中多项规则时，裁决收集**全部命中项**（`AuthorityDecision.hits` / `metadata.hit_codes` / `metadata.all_hits`，顺序与校验顺序一致，首个命中仍为 `verdict`/`reason_code`）；拒单隔离记录的 `metadata` 必须包含 `hit_codes`、`all_hits` 与原始等级 `raw_alarm_level`（同时提供 `original_level`/`alarm_level_raw` 别名）。跨区重型化工车等严重违规不会被更早的低危首因盖住。
+- 警情等级必须是 `1..5` 的十进制整数；非数字（如 `abc`）、小数（如 `3.5`）、越界（`0`/`9`/`-1`）一律以 `invalid_alarm_level` 拒单并原样保留输入等级，禁止兜底成最低级 `1` 放行。非法等级本身不计越级次数。
+- 任意分块切分（单字节、随机块、整包）下，事件序列、拒单记录的命中项与原始等级、出动单与熔断计数必须完全一致；流式管线不得为收集命中项而整包缓冲或引入随帧数线性增长的内存。
+
 ## 3. 四态协议合法转移表
 
 | 当前状态 | 允许转移的目标状态 |
