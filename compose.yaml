@@ -1,0 +1,19 @@
+services:
+  app:
+    build: .
+    ports:
+      - "18338:8000"
+    environment:
+      - PYTHONPATH=/app/src
+      - DATA_DIR=/data
+    volumes:
+      - app_data:/data
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+
+volumes:
+  app_data:

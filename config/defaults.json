@@ -1,0 +1,29 @@
+{
+  "router_quota": {
+    "max_session_buffer_bytes": 65536,
+    "max_total_buffer_bytes": 524288,
+    "compaction_threshold_bytes": 4096,
+    "max_active_sessions": 128
+  },
+  "scanner_limits": {
+    "max_tag_header_chars": 1024,
+    "max_payload_chars": 32768,
+    "text_emit_stride": 64,
+    "clause_delimiters": "。！？；\n"
+  },
+  "fsm_limits": {
+    "max_nesting_depth": 8,
+    "max_repeat_loop": 3,
+    "max_frame_attributes": 16
+  },
+  "authority_guard": {
+    "circuit_trip_threshold": 3,
+    "require_explicit_plan_match": true
+  },
+  "emit_policy": {
+    "enable_early_info_emit": true,
+    "emit_plain_prose_as_brief": false,
+    "auto_rebind_after_isolation": false
+  },
+  "allow_gb18030_fallback": true
+}
